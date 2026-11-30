@@ -1,4 +1,28 @@
 (function () {
+  var THEME_KEY = 'instaghost-theme';
+  var themeSelect = document.getElementById('theme-select');
+  if (themeSelect) {
+    var saved = 'system';
+    try { saved = localStorage.getItem(THEME_KEY) || 'system'; } catch (e) {}
+    if (saved !== 'light' && saved !== 'dark') saved = 'system';
+    themeSelect.value = saved;
+    themeSelect.addEventListener('change', function () {
+      var value = themeSelect.value;
+      try {
+        if (value === 'system') localStorage.removeItem(THEME_KEY);
+        else localStorage.setItem(THEME_KEY, value);
+      } catch (e) {}
+      if (value === 'system') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', value);
+    });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('form[data-confirm]'), function (form) {
+    form.addEventListener('submit', function (event) {
+      if (!window.confirm(form.getAttribute('data-confirm'))) event.preventDefault();
+    });
+  });
+
   var form = document.getElementById('job-form');
   if (!form) return;
 

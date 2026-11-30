@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Version-2.2.0-green.svg" alt="Version 2.2.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Version-2.3.0-green.svg" alt="Version 2.3.0"></a>
   <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.8%2B-yellow.svg" alt="Python 3.8+"></a>
 </p>
 
@@ -50,11 +50,12 @@
 InstaGhost is a Python command-line tool for authorized Instagram profile
 research. It uses the `instagrapi` private mobile API, saves the resulting
 session, prints a structured profile report, and downloads profile pictures,
-posts, reels, stories, and individual post or reel URLs.
+posts, reels, stories, individual post or reel URLs, share links, story links,
+and highlights.
 
 The same saved session can power two optional, owner-only frontends:
 
-- a local **web gateway** with a dark UI and download gallery;
+- a local, mobile-first **web gateway** with a download gallery;
 - a **Telegram bot** for private, remote use.
 
 Neither gateway accepts Instagram credentials. Both run jobs through the same
@@ -74,13 +75,13 @@ send them through Telegram, and the web gateway binds to loopback by default.
 | Posts | Downloads the latest posts, including albums. |
 | Reels | Downloads the latest clips through the dedicated clips API. |
 | Stories | Downloads currently active stories, skipping individual items that fail. |
-| Single URL | Fetches one post or reel from an Instagram URL. |
+| Single URL | Fetches a post, reel, TV item, story, highlight, or share link from an Instagram URL. |
 | Session reuse | Stores `instagrapi` settings and reuses them across CLI and gateway runs. |
 | Login handling | Supports saved sessions, 2FA prompts, app-approval challenges, and clear rate-limit errors. |
 | Cached profiles | Shows previously fetched profile data (marked as cached) when a live request is blocked. |
 | Interactive mode | Numbered terminal menu for repeated operations. |
 | Web gateway | Token link, HttpOnly cookie auth, job runner, gallery, and one job at a time. |
-| Telegram bot | Numeric owner allowlist, long polling, direct media delivery, and temp-file cleanup. |
+| Telegram bot | Command menu, admin-managed allowlist, long polling, progress message, direct media delivery, and temp-file cleanup. |
 | Automation friendly | Sensible exit codes; the CLI only prompts for a missing password or 2FA, and the bot only prompts for missing settings. |
 
 ---
@@ -239,7 +240,7 @@ instaghost TARGET_USERNAME -s
 # Profile picture + 10 posts + 5 reels + stories
 instaghost TARGET_USERNAME -a
 
-# One post or reel
+# One media, story, highlight, or share URL
 instaghost --url https://www.instagram.com/p/SHORTCODE/
 
 # Interactive menu after the profile report
@@ -296,12 +297,23 @@ If the account is private and the logged-in user does not follow it, Instagram
 returns a private-account error. InstaGhost reports that clearly instead of
 retrying.
 
-### Cached profile data
+### Cached data and job files
 
 Successful profile lookups are cached at
 `~/.config/instaghost/profile-<username>.json`. If a later live request is
 rate-limited, requires login, or fails, the CLI can print the cached report with
 a warning. Downloads are not cached and always need a live request.
+
+Clear cached reports and gateway job files from the CLI, the web gateway, or
+Telegram:
+
+```bash
+instaghost --clear-cache
+```
+
+This removes `~/.config/instaghost/profile-*.json` and everything in
+`~/.cache/instaghost-gateway`. Saved sessions and downloads are untouched. The
+web gateway has a **Clear cache** button, and the bot has `/cache`.
 
 ### Logging out
 
@@ -340,24 +352,37 @@ the password with hidden input, so it is not stored in shell history.
 | `--login-pass` | Password | Instagram password for login. Prefer the hidden prompt: command-line values can appear in shell history and process lists. |
 | `--save-login` | — | Save credentials to `logindata` after a successful login. |
 | `--logout` | — | Remove saved credentials and all saved sessions. |
-| `--url` | URL | Download a post, reel, or TV item from an Instagram URL. |
+| `--clear-cache` | — | Remove cached reports and gateway job files. |
+| `--url` | URL | Download media, a story, a highlight, or a share link from an Instagram URL. |
 | `--private` | — | Access a private account using the saved session. |
 | `-h, --help` | — | Print the command reference and exit. |
 | `-V, --version` | — | Print the version and exit. |
 
 ### Supported URL formats
 
-`--url` accepts the common Instagram post, reel, and TV URL shapes:
+`--url` accepts media, share, story, and highlight URL shapes:
 
 ```text
 https://www.instagram.com/p/SHORTCODE/
 https://www.instagram.com/reel/SHORTCODE/
 https://www.instagram.com/reels/SHORTCODE/
 https://www.instagram.com/tv/SHORTCODE/
-https://www.instagram.com/share/p/SHORTCODE/
+https://www.instagram.com/USERNAME/p/SHORTCODE/
+https://www.instagram.com/p/SHORTCODE/embed/captioned/
+https://www.instagram.com/share/TOKEN
+https://www.instagram.com/share/p/TOKEN
+https://www.instagram.com/share/reel/TOKEN
+https://www.instagram.com/s/TOKEN
+https://www.instagram.com/stories/USERNAME/STORY_PK/
+https://www.instagram.com/stories/USERNAME/
+https://www.instagram.com/stories/highlights/HIGHLIGHT_PK/
+https://instagr.am/p/SHORTCODE/
+https://l.instagram.com/?u=ENCODED_INSTAGRAM_URL
 ```
 
-Story URLs are not supported by `--url`; use `-s` to download active stories.
+Share links are resolved by following Instagram's redirect with browser-like
+headers; public links do not need a saved session. `/s/` tokens that decode to
+highlights are supported. `/reels/audio/...` links are rejected.
 
 ### Examples
 
@@ -455,7 +480,7 @@ by `instagrapi`.
 | Cached profile info | `~/.config/instaghost/profile-<user>.json` | Non-sensitive lookup cache. |
 | Web gateway jobs | `~/.cache/instaghost-gateway/job-*` | Pruned after 7 days. |
 | Telegram bot jobs | Temporary `job-*` folders | Deleted after the bot sends files. |
-| Telegram settings | `~/.config/instaghost/telegram.json` | Bot token and owner IDs, mode `0600`. |
+| Telegram settings | `~/.config/instaghost/telegram.json` | Bot token, admin ID, and allowed IDs; mode `0600`. |
 
 See [SECURITY.md](SECURITY.md) for credential handling and reporting guidance.
 
@@ -481,8 +506,15 @@ Default behavior:
    redirects to the clean page.
 5. Runs one job at a time and shows the results in a gallery.
 
+The interface is mobile-first for Termux use: a fixed bottom navigation bar,
+touch-sized controls, safe-area padding, and a single-column layout on phones.
+Desktop gets a compact left rail and a sticky side panel. Light, dark, and
+system themes are available from the top bar and remembered per browser.
+
 <p align="center">
-  <img src="docs/web-gateway.png" alt="InstaGhost web gateway showing the job form" width="900">
+  <img src="docs/web-gateway.png" alt="InstaGhost web gateway showing the light desktop dashboard" width="900">
+  <img src="docs/web-gateway-dark.png" alt="InstaGhost web gateway showing the dark desktop dashboard" width="900">
+  <img src="docs/web-gateway-mobile.png" alt="InstaGhost web gateway on a phone" width="300">
 </p>
 
 ### Options
@@ -503,7 +535,7 @@ Default behavior:
 | Reels | Latest reels (1–30; form default 5). |
 | Stories | Active stories. |
 | Everything | Picture + 10 posts + 5 reels + stories. |
-| From URL | One post or reel link. |
+| From URL | A post, reel, TV item, story, highlight, or share link. |
 
 ### Security and operation
 
@@ -513,6 +545,7 @@ Default behavior:
   it directly to untrusted networks. For remote use, place it behind a trusted
   HTTPS reverse proxy or tunnel.
 - It never asks for an Instagram password.
+- The maintenance card clears cached reports and gateway job files without touching saved sessions or downloads.
 - Web jobs stay under `~/.cache/instaghost-gateway/` and are pruned after 7 days.
 - The web and Telegram gateways share a job lock, so only one job runs at a time
   across both processes.
@@ -523,7 +556,7 @@ Default behavior:
 ## Telegram bot
 
 The Telegram gateway polls for commands and sends downloaded media back through
-Telegram. Owner allowlisting is mandatory.
+Telegram. Access is managed by an admin ID.
 
 ### Setup
 
@@ -535,25 +568,27 @@ Telegram. Owner allowlisting is mandatory.
 instaghost-bot
 ```
 
-If the token or user ID is missing, the bot prompts for it and saves both to
-`~/.config/instaghost/telegram.json` (mode `0600`), so later runs start without
-prompting.
+On first run the bot prompts for the token and the admin user ID, then saves
+both plus the allowed-user list to `~/.config/instaghost/telegram.json`
+(mode `0600`). Later runs start without prompting.
 
 Environment variables override the saved settings and skip their prompts:
 
 ```bash
 export TELEGRAM_BOT_TOKEN="123456789:ABCdef..."
-export TELEGRAM_ALLOWED_USER_ID="123456789"
+export TELEGRAM_ADMIN_USER_ID="123456789"
 instaghost-bot
 ```
 
-Multiple allowed IDs are supported, separated by commas or spaces:
+`TELEGRAM_ALLOWED_USER_ID` is optional and accepts multiple IDs separated by
+commas or spaces. The admin ID is always allowed:
 
 ```bash
 export TELEGRAM_ALLOWED_USER_ID="123456789,987654321"
 ```
 
-An invalid exported user ID exits with a clear message.
+If the admin variable is omitted, the lowest allowed ID becomes the admin. An
+invalid exported ID exits with a clear message.
 
 ### Commands
 
@@ -565,14 +600,22 @@ An invalid exported user ID exits with a clear message.
 | `/reels <user> [n]` | Latest reels (default 5, max 30) |
 | `/stories <user>` | Active stories |
 | `/all <user>` | Picture + 10 posts + 5 reels + stories |
-| `/url <instagram_url>` | One post or reel link |
+| `/url <instagram_url>` | A post, reel, story, highlight, or share link |
+| `/cache` | Clear cached reports and gateway job files |
+| `/allow_usr <id> [id...]` | Allow one or more users (admin only; `/allow-usr` also accepted) |
 | `/help`, `/start` | Command list |
 
 ### Limits and behavior
 
-- Only configured owner IDs are accepted; every other user gets `Not allowed`.
+- Only the admin and allowed user IDs are accepted. Everyone else gets a
+  contact-admin message with the admin username when known, or the admin ID.
+- The admin can add users at runtime with `/allow_usr`; changes are saved to the
+  config file immediately.
 - Commands are accepted only in a private chat with the bot; group chats are ignored.
 - The token is checked with Telegram at startup, so an invalid token fails clearly.
+- The command menu is registered with Telegram at startup.
+- Jobs show a progress message; it is deleted before the report or files are sent.
+- Job logs stay on the host. Only reports, concise errors, and files are sent.
 - Long polling is used; no webhook or public port is required.
 - Files over Telegram's 50 MB bot limit are skipped with a message.
 - Photos up to 10 MB use `sendPhoto`; larger photos and other files use
@@ -612,7 +655,7 @@ lookup is blocked, but downloads always need a live request.
 | Web page says "No saved session" | No login on the host | Log in on the host before starting the gateway. |
 | Web link lost | Server restarted with a new token | Restart and use the new link, or set `INSTAGHOST_WEB_TOKEN`. |
 | Bot does not respond | Missing env vars, wrong owner ID, or polling error | Check startup output, env vars, and the numeric user ID. |
-| `Nothing was downloaded` | Private target, deleted media, or API failure | Read the job log for the specific Instagram error. |
+| `Nothing was downloaded` | Private target, deleted media, or API failure | Check the web job log or host output for the specific Instagram error. |
 | Termux install fails on Pillow | Missing system Pillow package or wheel | Install through TermuxVoid (`pkg install instaghost`), or run `pkg install python-pillow` and use the TUR index as shown above. |
 
 ---
@@ -687,8 +730,8 @@ Releases are tag-driven, not triggered by version bumps. After updating
 `CHANGELOG.md`, push a matching tag:
 
 ```bash
-git tag v2.2.0
-git push origin v2.2.0
+git tag v2.3.0
+git push origin v2.3.0
 ```
 
 The release workflow runs the tests, builds the wheel and sdist, and publishes

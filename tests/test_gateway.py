@@ -39,6 +39,9 @@ class Validators(unittest.TestCase):
         self.assertEqual(parse_command("/profile")[0], "usage")
         self.assertEqual(parse_command("/wat")[0], "help")
         self.assertEqual(parse_command("/start")[0], "help")
+        self.assertEqual(parse_command("/cache"), ("cache", {}))
+        self.assertEqual(parse_command("/allow-usr 2")[0], "allow_usr")
+        self.assertEqual(parse_command("/allow_usr 2 3")[1], {"ids": ["2", "3"]})
         self.assertIsNone(parse_command("hello"))
         self.assertIsNone(parse_command(None))
 

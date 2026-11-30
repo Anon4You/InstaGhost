@@ -1,0 +1,10 @@
+<section class="card side-card" id="cache">
+  <div class="card-head compact">
+    <div><span class="eyebrow">Maintenance</span><h2>Cache</h2></div>
+  </div>
+  <p class="side-copy">Clearing removes cached profile reports and gateway job files. Saved sessions and downloads are untouched.</p>
+  <form method="post" action="/cache/clear" class="cache-form" data-confirm="Clear all cached profile reports and gateway job files?">
+    <input type="hidden" name="csrf" value="{{csrf}}">
+    <button class="ghost" type="submit">Clear cache</button>
+  </form>
+</section>

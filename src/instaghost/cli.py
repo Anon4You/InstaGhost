@@ -6,6 +6,7 @@ import sys
 
 from . import __version__
 from .auth import LoginManager
+from .cache import clear_cache
 from .client import InstaGhost
 from .config import DEFAULT_OUTPUT_DIR, valid_username
 from .output import Colors, HackerStyle
@@ -25,10 +26,11 @@ def _main():
     parser.add_argument('-o', '--output', help='Output directory (default: downloads)')
     parser.add_argument('-l', '--login', action='store_true', help='Login to Instagram')
     parser.add_argument('--logout', action='store_true', help='Remove saved session and login data')
+    parser.add_argument('--clear-cache', action='store_true', help='Remove cached reports and gateway jobs')
     parser.add_argument('--login-user', help='Instagram username for login')
     parser.add_argument('--login-pass', help='Instagram password for login')
     parser.add_argument('--save-login', action='store_true', help='Save login credentials')
-    parser.add_argument('--url', help='Download specific post/reel from URL')
+    parser.add_argument('--url', help='Download media, story, highlight, or share link from URL')
     parser.add_argument('--private', action='store_true', help='Access private account data (requires login)')
     parser.add_argument('-h', '--help', action='store_true', help='Show help')
     parser.add_argument('-V', '--version', action='store_true', help='Show version and exit')
@@ -39,7 +41,7 @@ def _main():
         print(f"InstaGhost v{__version__}")
         sys.exit(0)
 
-    if args.help or not any((args.username, args.url, args.login, args.login_user, args.logout)):
+    if args.help or not any((args.username, args.url, args.login, args.login_user, args.logout, args.clear_cache)):
         print(f"{Colors.BOLD}{Colors.CYAN}🛠️  INSTAGHOST COMMAND REFERENCE{Colors.RESET}")
         print(f"{Colors.CYAN}{'─'*50}{Colors.RESET}")
         print(f"\n{Colors.GREEN}Usage:{Colors.RESET}")
@@ -56,10 +58,11 @@ def _main():
         print(f"  {Colors.YELLOW}-o, --output{Colors.RESET}      💾 Output directory")
         print(f"  {Colors.YELLOW}-l, --login{Colors.RESET}       🔐 Login to Instagram")
         print(f"  {Colors.YELLOW}--logout{Colors.RESET}          🚪 Remove saved session and login data")
+        print(f"  {Colors.YELLOW}--clear-cache{Colors.RESET}     🧹 Remove cached reports and gateway jobs")
         print(f"  {Colors.YELLOW}--login-user{Colors.RESET}      👤 Login username")
         print(f"  {Colors.YELLOW}--login-pass{Colors.RESET}      🔑 Login password")
         print(f"  {Colors.YELLOW}--save-login{Colors.RESET}      💾 Save login credentials")
-        print(f"  {Colors.YELLOW}--url{Colors.RESET}             🔗 Download from specific URL")
+        print(f"  {Colors.YELLOW}--url{Colors.RESET}             🔗 Download from a media/story/share URL")
         print(f"  {Colors.YELLOW}--private{Colors.RESET}         🕵️  Access private accounts")
         print(f"  {Colors.YELLOW}-h, --help{Colors.RESET}        📖 Show this help")
         print(f"  {Colors.YELLOW}-V, --version{Colors.RESET}     🔖 Show version and exit")
@@ -76,6 +79,13 @@ def _main():
         LoginManager.clear_login_data()
         removed = LoginManager.clear_sessions()
         HackerStyle.print_success(f"Logged out - removed {removed} saved session(s)")
+        sys.exit(0)
+
+    if args.clear_cache:
+        profiles, jobs = clear_cache()
+        HackerStyle.print_success(
+            f"Cleared {profiles} cached profile report(s) and {jobs} job cache item(s)"
+        )
         sys.exit(0)
 
     for name in (args.username, args.login_user):

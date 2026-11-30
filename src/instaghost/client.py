@@ -1,12 +1,15 @@
 """Instagram client: session reuse, profile lookups, and media downloads."""
 
+import base64
 import getpass
 import os
 import re
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
+import requests
 from instagrapi import Client
 from instagrapi import exceptions as ig_exc
 
@@ -17,6 +20,27 @@ from .errors import LOGIN_ERRORS, RATE_LIMIT_ERRORS
 from .output import Colors, HackerStyle, LoadingAnimation
 
 MAX_COUNT = 30
+SHORTCODE_RE = re.compile(r"^[A-Za-z0-9_-]{5,64}$")
+STORY_PK_RE = re.compile(r"^[0-9]{5,30}$")
+INSTAGRAM_HOSTS = frozenset({
+    "instagram.com", "www.instagram.com", "m.instagram.com",
+    "mobile.instagram.com", "instagr.am", "www.instagr.am",
+    "ig.me", "www.ig.me", "l.instagram.com",
+})
+MEDIA_PATHS = frozenset({"p", "reel", "reels", "tv"})
+SHARE_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
+    "Upgrade-Insecure-Requests": "1",
+}
 
 
 def _clamp_count(value, default):
@@ -24,6 +48,94 @@ def _clamp_count(value, default):
         return max(1, min(int(value), MAX_COUNT))
     except (TypeError, ValueError):
         return default
+
+
+def _decode_short_link(token):
+    """Decode /s/<token> links; only highlight/story payloads are supported."""
+    try:
+        padded = token + "=" * (-len(token) % 4)
+        decoded = base64.urlsafe_b64decode(padded).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    kind, _, value = decoded.partition(":")
+    if kind == "highlight" and STORY_PK_RE.fullmatch(value):
+        return ("highlight", value)
+    if kind == "story":
+        username, sep, pk = value.partition(":")
+        if not sep and STORY_PK_RE.fullmatch(username):
+            return ("story", (None, username))
+        if config.valid_username(username) and STORY_PK_RE.fullmatch(pk):
+            return ("story", (username, pk))
+    return None
+
+
+def _parse_instagram_url(url, depth=0):
+    if not isinstance(url, str) or depth > 3:
+        return None
+    raw = url.strip()
+    if not raw:
+        return None
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    elif "://" not in raw:
+        raw = "https://" + raw
+    try:
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower().rstrip(".")
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or host not in INSTAGRAM_HOSTS:
+        return None
+    if host == "l.instagram.com":
+        target = parse_qs(parsed.query).get("u", [""])[0]
+        return _parse_instagram_url(target, depth + 1) if target else None
+    if host in ("ig.me", "www.ig.me"):
+        return ("share", raw) if parsed.path.strip("/") else None
+
+    parts = [unquote(part) for part in parsed.path.split("/") if part]
+    if not parts:
+        return None
+
+    if parts[0] == "stories":
+        if len(parts) < 2:
+            return None
+        if parts[1] == "highlights" and len(parts) < 3:
+            return None
+        if len(parts) >= 3 and parts[1] == "highlights":
+            return ("highlight", parts[2]) if STORY_PK_RE.fullmatch(parts[2]) else None
+        if len(parts) >= 4 and parts[2] == "highlights":
+            return ("highlight", parts[3]) if STORY_PK_RE.fullmatch(parts[3]) else None
+        if len(parts) >= 3 and config.valid_username(parts[1]) and STORY_PK_RE.fullmatch(parts[2]):
+            return ("story", (parts[1], parts[2]))
+        if len(parts) == 2 and config.valid_username(parts[1]):
+            return ("stories", parts[1])
+        return None
+
+    if parts[0] == "s" and len(parts) >= 2:
+        return _decode_short_link(parts[1])
+
+    if parts[0] == "share":
+        return ("share", raw) if len(parts) >= 2 else None
+
+    for index, part in enumerate(parts):
+        if part not in MEDIA_PATHS:
+            continue
+        if index + 1 >= len(parts):
+            return None
+        if parts[index + 1] == "audio":
+            return None
+        code = parts[index + 1]
+        return ("media", code) if SHORTCODE_RE.fullmatch(code) else None
+    return None
+
+
+def parse_instagram_url(url):
+    """Return (kind, value) for a supported Instagram URL, else None.
+
+    Kinds: media, share, story, stories, highlight. Share links need a network
+    redirect resolution before they can be downloaded.
+    """
+    return _parse_instagram_url(url)
 
 
 class InstaGhost:
@@ -476,57 +588,140 @@ class InstaGhost:
             output_dir, "stories",
         )
 
+    def _resolve_share_url(self, url):
+        """Follow an Instagram share link to a media/story/highlight URL."""
+        current = url
+        for _ in range(5):
+            try:
+                response = requests.get(
+                    current,
+                    headers=SHARE_HEADERS,
+                    timeout=15,
+                    allow_redirects=False,
+                )
+            except requests.RequestException as e:
+                HackerStyle.print_error(f"Could not resolve share link: {e}")
+                return None
+
+            location = response.headers.get("Location") or response.headers.get("location")
+            if response.status_code in (301, 302, 303, 307, 308) and location:
+                current = urljoin(current, location)
+                parsed = parse_instagram_url(current)
+                if not parsed:
+                    HackerStyle.print_error("Share link redirected outside Instagram")
+                    return None
+                if parsed[0] != "share":
+                    return parsed
+                continue
+
+            if response.status_code == 200:
+                text = response.text or ""
+                for pattern in (
+                    r'<link[^>]+rel="canonical"[^>]+href="([^"]+)"',
+                    r'<link[^>]+href="([^"]+)"[^>]+rel="canonical"',
+                    r'<meta[^>]+property="og:url"[^>]+content="([^"]+)"',
+                    r'<meta[^>]+content="([^"]+)"[^>]+property="og:url"',
+                ):
+                    match = re.search(pattern, text, re.I)
+                    if match:
+                        parsed = parse_instagram_url(match.group(1))
+                        if parsed and parsed[0] != "share":
+                            return parsed
+            HackerStyle.print_error("Could not resolve share link")
+            return None
+        HackerStyle.print_error("Could not resolve share link - too many redirects")
+        return None
+
+    def _download_story_items(self, items, output_dir, label):
+        items = list(items or [])
+        done = sum(1 for item in items if self._download_media(item, Path(output_dir)))
+        if items and done == 0:
+            HackerStyle.print_error(f"Nothing downloaded - {len(items)} {label} item(s) failed")
+            return False
+        if not items:
+            HackerStyle.print_error(f"No {label} items found")
+            return False
+        HackerStyle.print_success(
+            f"Downloaded {done} {label} item{'s' if done != 1 else ''} to {output_dir}"
+        )
+        return True
+
     def download_from_url(self, url, output_dir="downloads"):
-        """Download specific post or reel from URL"""
-        loading = None
+        """Download media, a story, active stories, or a highlight from a URL."""
+        parsed = parse_instagram_url(url)
+        if not parsed:
+            HackerStyle.print_error("Invalid Instagram URL")
+            return False
+
+        loading = LoadingAnimation("Fetching from URL")
+        loading.start()
         try:
-            # Fast offline check before any network call
-            if not self.extract_shortcode_from_url(url):
-                HackerStyle.print_error("Invalid Instagram URL")
-                return False
+            kind, value = parsed
+            if kind == "share":
+                parsed = self._resolve_share_url(value)
+                if not parsed:
+                    return False
+                kind, value = parsed
 
-            loading = LoadingAnimation("Fetching post from URL")
-            loading.start()
+            if kind == "media":
+                media = self.cl.media_info(self.cl.media_pk_from_code(value))
+                HackerStyle.print_info(
+                    f"Downloading: {getattr(media, 'code', None) or value}"
+                )
+                if not self._download_media(media, Path(output_dir)):
+                    HackerStyle.print_error("Download failed - media URL was not available")
+                    return False
+                HackerStyle.print_success(f"Downloaded post to {output_dir}")
+                return True
 
-            media_pk = self.cl.media_pk_from_url(url)
-            media = self.cl.media_info(media_pk)
-            loading.stop()
-            loading = None
+            if kind == "story":
+                username, pk = value
+                story = self.cl.story_info(pk)
+                who = f"@{username}" if username else "story"
+                HackerStyle.print_info(f"Downloading {who}...")
+                return self._download_story_items([story], output_dir, "story")
 
-            HackerStyle.print_info(f"Downloading: {media.code if media.code else 'Instagram Post'}")
+            if kind == "stories":
+                user = self._resolve_user(value)
+                if not user:
+                    return False
+                if user.is_private and not self.is_logged_in:
+                    HackerStyle.print_error("Private account - login required")
+                    return False
+                HackerStyle.print_info(f"Downloading stories from @{value}...")
+                return self._download_story_items(
+                    self.cl.user_stories(str(user.pk)), output_dir, "story"
+                )
 
-            if not self._download_media(media, Path(output_dir)):
-                HackerStyle.print_error("Download failed - media URL was not available")
-                return False
+            if kind == "highlight":
+                HackerStyle.print_info("Downloading highlight...")
+                highlight = self.cl.highlight_info(value)
+                return self._download_story_items(
+                    getattr(highlight, "items", None), output_dir, "highlight"
+                )
 
-            HackerStyle.print_success(f"Downloaded post to {output_dir}")
-            return True
+            HackerStyle.print_error("Unsupported Instagram URL")
+            return False
 
         except ig_exc.PrivateError:
-            if loading:
-                loading.stop()
             HackerStyle.print_error("Private account - you need to follow this account or login")
             return False
         except RATE_LIMIT_ERRORS as e:
-            if loading:
-                loading.stop()
             HackerStyle.print_error(f"Rate-limited: {e} - wait, then retry with --login")
             return False
         except LOGIN_ERRORS:
-            if loading:
-                loading.stop()
             HackerStyle.print_error("Login required for this URL - run with --login first")
             return False
         except Exception as e:
-            if loading:
-                loading.stop()
             HackerStyle.print_error(f"Download from URL failed: {e}")
             return False
+        finally:
+            loading.stop()
 
     def extract_shortcode_from_url(self, url):
-        """Extract an Instagram post/reel/tv shortcode (stories are unsupported)."""
-        match = re.search(r'(?<!\w)instagram\.com/(?:p|reels?|tv|share/p)/([^/?#&]+)', url)
-        return match.group(1) if match else None
+        """Return a media shortcode from a supported URL, else None."""
+        parsed = parse_instagram_url(url)
+        return parsed[1] if parsed and parsed[0] == "media" else None
 
     def print_profile_info(self, profile_info):
         if not profile_info:

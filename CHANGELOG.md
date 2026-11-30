@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.3.0
+
+- URLs: `--url` now accepts media, share, story, and highlight links, including
+  `/share/<token>`, `/share/reel/<token>`, `/s/<token>`, username-prefixed
+  media, embed URLs, `instagr.am`, `l.instagram.com/?u=...`, and scheme-less
+  Instagram URLs.
+- URLs: share links are resolved with browser-like headers and redirect
+  validation; `/s/` tokens that decode to highlights are supported, and
+  `/reels/audio/...` links are rejected.
+- URLs: `--url` can download active stories, single stories, and highlights
+  directly into the output directory.
+- CLI: `--clear-cache` removes cached profile reports and gateway job files.
+- Web gateway: mobile-first dashboard redesign with a compact desktop rail,
+  touch-sized controls, safe-area padding, and a fixed mobile tab bar.
+- Web gateway: added a maintenance card to clear cached reports and gateway job files.
+- Web gateway: added light, dark, and system themes with a top-bar picker that
+  remembers the choice in local storage.
+- Telegram bot: registers the command menu at startup, shows and deletes a
+  progress message, sends only reports/files instead of job logs, and adds
+  `/cache` to clear cached reports and gateway job files.
+- Telegram bot: first-run admin ID prompt, admin-only `/allow_usr` for adding
+  users, contact-admin replies for unauthorized users, and admin/allowed IDs
+  persisted in the config file.
+
 ## 2.2.0
 
 - Security: session and credential files are created with mode `0600`, and the

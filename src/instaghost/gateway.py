@@ -37,6 +37,8 @@ def parse_command(text):
     if not parts or not parts[0].startswith("/"):
         return None
     cmd = parts[0][1:].split("@", 1)[0].lower()
+    if cmd == "allow-usr":
+        cmd = "allow_usr"
     args = parts[1:]
     if cmd in ("start", "help"):
         return "help", {}
@@ -52,6 +54,10 @@ def parse_command(text):
         if not args:
             return "usage", {"command": cmd}
         return "url", {"url": args[0]}
+    if cmd == "cache":
+        return "cache", {}
+    if cmd == "allow_usr":
+        return "allow_usr", {"ids": args}
     return "help", {}
 
 
@@ -74,7 +80,7 @@ def job_files(jobdir):
 def job_lock():
     """Serialize jobs across the web and Telegram processes."""
     JOB_ROOT.mkdir(parents=True, exist_ok=True)
-    lock_file = JOB_ROOT / "job.lock"
+    lock_file = JOB_ROOT.with_name(JOB_ROOT.name + ".lock")
     with open(lock_file, "w") as handle:
         if fcntl:
             fcntl.flock(handle, fcntl.LOCK_EX)
@@ -102,7 +108,10 @@ def prune_jobs(max_age=7 * 24 * 60 * 60):
 
 
 def run_job(action, username=None, count=5, url=None):
-    """Run one action with the saved session. Returns (ok, text, jobdir)."""
+    """Run one action with the saved session.
+
+    Returns (ok, log text, job directory, profile info).
+    """
     from .client import InstaGhost
     from .output import LoadingAnimation
 
@@ -122,6 +131,7 @@ def run_job(action, username=None, count=5, url=None):
     with job_lock():
         LoadingAnimation.enabled = False
         jobdir = None
+        info = None
         if action != "profile":
             jobdir = Path(tempfile.mkdtemp(prefix="job-", dir=str(JOB_ROOT)))
 
@@ -156,4 +166,4 @@ def run_job(action, username=None, count=5, url=None):
             jobdir = None
             ok = False
             text = (text + "\nNothing was downloaded.").strip()
-        return ok, text, jobdir
+        return ok, text, jobdir, info

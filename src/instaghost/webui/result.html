@@ -1,10 +1,13 @@
-<section class="result-head">
-  <div>
+<section class="page-head result-head">
+  <div class="page-head-copy">
     <span class="eyebrow">{{eyebrow}}</span>
     <h1>{{title}}</h1>
     {{target}}
   </div>
   {{status}}
 </section>
-<div class="layout">{{main}}{{side}}</div>
-<div class="row"><a class="primary" href="/">New job</a></div>
+<div class="dashboard">
+  <div class="dashboard-main">{{main}}</div>
+  <aside class="dashboard-side">{{side}}</aside>
+</div>
+<div class="row"><a class="primary" href="/">New extraction</a></div>

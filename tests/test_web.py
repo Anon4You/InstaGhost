@@ -38,7 +38,7 @@ class Rendering(unittest.TestCase):
         web.TOKEN = "t0ken"
         for name in (
             "base.html", "form.html", "result.html", "denied.html",
-            "not_found.html", "styles.css", "app.js", "favicon.svg",
+            "not_found.html", "cache.html", "styles.css", "app.js", "theme.js", "favicon.svg",
         ):
             self.assertTrue((web.UI_DIR / name).is_file(), name)
 
@@ -46,6 +46,8 @@ class Rendering(unittest.TestCase):
         self.assertNotIn("{{", page)
         self.assertIn('href="/assets/styles.css"', page)
         self.assertIn('src="/assets/app.js"', page)
+        self.assertIn('src="/assets/theme.js"', page)
+        self.assertIn('id="theme-select"', page)
         self.assertIn('name="csrf" value="t0ken"', page)
 
         result = web._page(web._result_content("posts", "foo", True, "ok", []))
@@ -53,6 +55,14 @@ class Rendering(unittest.TestCase):
 
         denied = web._page(web._template("denied.html"), show_status=False)
         self.assertNotIn('class="status"', denied)
+
+    def test_cache_page_and_card(self):
+        page = web._page(web._cache_cleared_content(2, 3))
+        self.assertIn("Removed 2 cached profile reports and 3 job cache items", page)
+        self.assertNotIn("{{", page)
+        card = web._cache_card("t0ken")
+        self.assertIn('action="/cache/clear"', card)
+        self.assertIn('name="csrf" value="t0ken"', card)
 
 
 if __name__ == "__main__":

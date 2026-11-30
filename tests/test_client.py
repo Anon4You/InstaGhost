@@ -14,7 +14,7 @@ from instagrapi import exceptions as ig_exc  # noqa: E402
 
 from instaghost.auth import LoginManager  # noqa: E402
 from instaghost.cache import load_profile  # noqa: E402
-from instaghost.client import InstaGhost, _clamp_count  # noqa: E402
+from instaghost.client import InstaGhost, _clamp_count, parse_instagram_url  # noqa: E402
 from instaghost.output import LoadingAnimation  # noqa: E402
 
 
@@ -96,7 +96,7 @@ class ClientTests(unittest.TestCase):
 
     def test_download_from_url_reports_failure(self):
         media = SimpleNamespace(media_type=1, thumbnail_url=None, code="abc")
-        with mock.patch.object(self.tool.cl, "media_pk_from_url", return_value="123"):
+        with mock.patch.object(self.tool.cl, "media_pk_from_code", return_value="123"):
             with mock.patch.object(self.tool.cl, "media_info", return_value=media):
                 self.assertFalse(self.tool.download_from_url(
                     "https://instagram.com/p/abc/", self.tmp.name))
@@ -104,10 +104,120 @@ class ClientTests(unittest.TestCase):
     def test_extract_shortcode(self):
         self.assertEqual(self.tool.extract_shortcode_from_url(
             "https://www.instagram.com/p/ABC123/?igsh=1"), "ABC123")
-        self.assertEqual(self.tool.extract_shortcode_from_url(
-            "https://instagram.com/share/p/XYZ/"), "XYZ")
+        self.assertIsNone(self.tool.extract_shortcode_from_url(
+            "https://instagram.com/share/p/XYZ/"))
         self.assertIsNone(self.tool.extract_shortcode_from_url(
             "https://instagram.com/stories/user/123/"))
+
+    def test_parse_instagram_urls(self):
+        cases = {
+            "https://www.instagram.com/p/ABC123/": ("media", "ABC123"),
+            "https://www.instagram.com/reel/ABC123/?igsh=1": ("media", "ABC123"),
+            "https://www.instagram.com/reels/ABC123/": ("media", "ABC123"),
+            "https://www.instagram.com/tv/ABC123/": ("media", "ABC123"),
+            "https://www.instagram.com/user/p/ABC123/": ("media", "ABC123"),
+            "https://www.instagram.com/p/ABC123/embed/captioned/": ("media", "ABC123"),
+            "https://instagr.am/p/ABC123/": ("media", "ABC123"),
+            "instagram.com/p/ABC123/": ("media", "ABC123"),
+            "https://www.instagram.com/share/_76Ph-8Dz": (
+                "share", "https://www.instagram.com/share/_76Ph-8Dz"),
+            "https://www.instagram.com/share/p/XYZ/": (
+                "share", "https://www.instagram.com/share/p/XYZ/"),
+            "https://www.instagram.com/share/reel/BAbwiYhSIn": (
+                "share", "https://www.instagram.com/share/reel/BAbwiYhSIn"),
+            "https://www.instagram.com/stories/user/2581281926631793076/": (
+                "story", ("user", "2581281926631793076")),
+            "https://www.instagram.com/stories/user/": ("stories", "user"),
+            "https://www.instagram.com/stories/highlights/1814621621698022174/": (
+                "highlight", "1814621621698022174"),
+            "https://www.instagram.com/s/aGlnaGxpZ2h0OjE4MTQ2MjE2Njk4MDIyMTc0": (
+                "highlight", "18146216698022174"),
+            "https://l.instagram.com/?u=https%3A%2F%2Fwww.instagram.com%2Fp%2FABC123%2F": (
+                "media", "ABC123"),
+        }
+        for url, expected in cases.items():
+            with self.subTest(url=url):
+                self.assertEqual(parse_instagram_url(url), expected)
+
+    def test_parse_instagram_url_rejects_unsupported(self):
+        for url in (
+            "https://www.instagram.com/reels/audio/123456/",
+            "https://www.instagram.com/stories/",
+            "https://www.instagram.com/share/",
+            "https://evilinstagram.com/p/ABC123/",
+            "ftp://instagram.com/p/ABC123/",
+            "https://www.instagram.com/explore/tags/python/",
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(parse_instagram_url(url))
+
+    def test_share_url_resolves_redirect(self):
+        response = SimpleNamespace(
+            status_code=302,
+            headers={"Location": "https://www.instagram.com/reel/Df-DwkVO9I8/"},
+            text="",
+        )
+        with mock.patch("instaghost.client.requests.get", return_value=response):
+            self.assertEqual(
+                self.tool._resolve_share_url("https://www.instagram.com/share/token"),
+                ("media", "Df-DwkVO9I8"),
+            )
+
+    def test_download_from_url_resolves_share_code(self):
+        media = SimpleNamespace(
+            media_type=1,
+            pk=1,
+            thumbnail_url="https://cdn.example/a.jpg",
+            code="code",
+            user=SimpleNamespace(username="user"),
+        )
+        with mock.patch.object(
+            self.tool, "_resolve_share_url", return_value=("media", "code")
+        ):
+            with mock.patch.object(
+                self.tool.cl, "media_pk_from_code", return_value="123"
+            ) as pk:
+                with mock.patch.object(self.tool.cl, "media_info", return_value=media):
+                    with mock.patch.object(self.tool.cl, "photo_download_by_url"):
+                        self.assertTrue(self.tool.download_from_url(
+                            "https://www.instagram.com/share/token", self.tmp.name))
+                        pk.assert_called_once_with("code")
+
+    def test_download_from_url_active_stories(self):
+        story = SimpleNamespace(
+            pk=1,
+            media_type=1,
+            thumbnail_url="https://cdn.example/s.jpg",
+            video_url=None,
+            user=SimpleNamespace(username="user"),
+        )
+        with mock.patch.object(self.tool.cl, "user_stories", return_value=[story]):
+            with mock.patch.object(self.tool.cl, "photo_download_by_url") as download:
+                self.assertTrue(self.tool.download_from_url(
+                    "https://www.instagram.com/stories/user/", self.tmp.name))
+                download.assert_called_once()
+
+    def test_download_from_url_story_and_highlight(self):
+        story = SimpleNamespace(
+            pk=1,
+            media_type=1,
+            thumbnail_url="https://cdn.example/s.jpg",
+            video_url=None,
+            user=SimpleNamespace(username="user"),
+        )
+        with mock.patch.object(self.tool.cl, "story_info", return_value=story):
+            with mock.patch.object(self.tool.cl, "photo_download_by_url") as download:
+                self.assertTrue(self.tool.download_from_url(
+                    "https://www.instagram.com/stories/user/12345/", self.tmp.name))
+                download.assert_called_once()
+        with mock.patch.object(
+            self.tool.cl, "highlight_info",
+            return_value=SimpleNamespace(items=[story]),
+        ):
+            with mock.patch.object(self.tool.cl, "photo_download_by_url") as download:
+                self.assertTrue(self.tool.download_from_url(
+                    "https://www.instagram.com/stories/highlights/12345/", self.tmp.name))
+                download.assert_called_once()
 
     def test_explicit_session_does_not_fall_back(self):
         with mock.patch.object(self.tool, "_load_session_file", return_value=False) as load:

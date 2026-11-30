@@ -20,12 +20,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from . import config
+from .cache import clear_cache
 from .gateway import prune_jobs, resolve_job_file, run_job, valid_username
 
 UI_DIR = Path(__file__).with_name("webui")
 ASSETS = {
     "styles.css": "text/css; charset=utf-8",
     "app.js": "application/javascript; charset=utf-8",
+    "theme.js": "application/javascript; charset=utf-8",
     "favicon.svg": "image/svg+xml",
 }
 
@@ -39,7 +41,7 @@ ACTION_TILES = [
     ("reels", "Reels", "Latest clips"),
     ("stories", "Stories", "Active stories"),
     ("all", "Everything", "Pic, 10 posts, 5 reels, stories"),
-    ("url", "From URL", "One post or reel link"),
+    ("url", "From URL", "Post, reel, story, or share link"),
 ]
 ACTION_LABELS = {key: title for key, title, _ in ACTION_TILES}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
@@ -85,7 +87,7 @@ def _session_badge():
 def _page(content, title="InstaGhost · Web Gateway", show_status=True):
     badge, dot = _session_badge()
     status = (
-        f'<div class="status"><span class="dot {dot}"></span>{html.escape(badge)}</div>'
+        f'<div class="status" title="{html.escape(badge)}"><span class="dot {dot}"></span>{html.escape(badge)}</div>'
         if show_status else ""
     )
     return (
@@ -117,6 +119,10 @@ def _tile(name, href):
     )
 
 
+def _cache_card(csrf):
+    return _template("cache.html").replace("{{csrf}}", html.escape(csrf))
+
+
 def _form_content():
     tiles = "".join(
         f'<input type="radio" id="a-{key}" name="action" value="{key}"'
@@ -125,10 +131,28 @@ def _form_content():
         + f'<span class="d">{desc}</span></label>'
         for key, title, desc in ACTION_TILES
     )
-    return _template("form.html").replace("{{csrf}}", html.escape(TOKEN)).replace("{{tiles}}", tiles)
+    return (
+        _template("form.html")
+        .replace("{{csrf}}", html.escape(TOKEN))
+        .replace("{{tiles}}", tiles)
+        .replace("{{cache}}", _cache_card(TOKEN))
+    )
 
 
-def _result_content(action, target, ok, text, files):
+def _cache_cleared_content(profiles, jobs):
+    return (
+        '<section class="page-head solo">'
+        '<span class="eyebrow">Maintenance / Complete</span>'
+        '<h1>Cache cleared</h1>'
+        f'<p class="lede">Removed {profiles} cached profile report'
+        f'{"s" if profiles != 1 else ""} and {jobs} job cache item'
+        f'{"s" if jobs != 1 else ""}. Saved sessions and downloads are untouched.</p>'
+        '<div class="row"><a class="primary" href="/">Back to workspace</a></div>'
+        '</section>'
+    )
+
+
+def _result_content(action, target, ok, text, files, csrf=""):
     title = ACTION_LABELS.get(action, str(action).title())
     target_html = f'<span class="target">{html.escape(target)}</span>' if target else ""
     status = '<span class="pill ok">Done</span>' if ok else '<span class="pill fail">Failed</span>'
@@ -137,17 +161,28 @@ def _result_content(action, target, ok, text, files):
     if files:
         gallery = "".join(_tile(name, href) for name, href in files)
         main = (
-            f'<div class="panel"><div class="panel-head"><h2>Downloads</h2>'
-            f'<span class="muted">{len(files)} file{"s" if len(files) != 1 else ""}</span></div>'
-            f'<div class="gallery">{gallery}</div></div>'
+            '<section class="card"><div class="card-head"><div>'
+            '<span class="eyebrow">Output</span><h2>Downloads</h2></div>'
+            f'<span class="muted">{len(files)} file{"s" if len(files) != 1 else ""}</span>'
+            f'</div><div class="gallery">{gallery}</div></section>'
         )
-        side = f'<aside class="panel side"><h2>Job log</h2>{log}</aside>'
-    else:
-        main = f'<div class="panel"><h2>Result</h2>{log}</div>'
         side = (
-            '<aside class="panel side"><h2>Next</h2>'
-            '<div class="tip">Try another action, or open a different profile.</div></aside>'
+            '<aside class="card side-card"><div class="card-head compact">'
+            '<span class="eyebrow">Diagnostics</span><h2>Job log</h2></div>'
+            f'{log}</aside>'
         )
+    else:
+        main = (
+            '<section class="card"><div class="card-head"><div>'
+            '<span class="eyebrow">Output</span><h2>Result</h2></div></div>'
+            f'{log}</section>'
+        )
+        side = (
+            '<aside class="card side-card"><div class="card-head compact">'
+            '<span class="eyebrow">Next</span><h2>Keep going</h2></div>'
+            '<p class="side-copy">Try another action, or open a different profile.</p></aside>'
+        )
+    side += _cache_card(csrf)
     return (
         _template("result.html")
         .replace("{{eyebrow}}", eyebrow)
@@ -271,7 +306,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not authorized(self.path, self.headers.get("Cookie", "")):
             return self._denied()
-        if urlparse(self.path).path != "/run":
+        path = urlparse(self.path).path
+        if path not in ("/run", "/cache/clear"):
             return self._not_found()
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -283,6 +319,13 @@ class Handler(BaseHTTPRequestHandler):
         if not _token_ok(form.get("csrf", [""])[0]):
             return self._send(403, _page(_template("denied.html")))
 
+        if path == "/cache/clear":
+            profiles, jobs = clear_cache()
+            return self._send(
+                200,
+                _page(_cache_cleared_content(profiles, jobs), title="Cache cleared · InstaGhost"),
+            )
+
         action = form.get("action", ["profile"])[0]
         username = form.get("username", [""])[0].strip() or None
         url = form.get("url", [""])[0].strip() or None
@@ -290,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
 
         ok, text, jobdir = (False, "", None)
         try:
-            ok, text, jobdir = run_job(action, username=username, count=count, url=url)
+            ok, text, jobdir, _ = run_job(action, username=username, count=count, url=url)
         except Exception as e:
             text = f"Job failed: {e}"
         prune_jobs()
@@ -310,7 +353,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             target = f"@{username}" if username and valid_username(username) else (username or "")
         label = ACTION_LABELS.get(action, str(action).title())
-        return self._send(200, _page(_result_content(action, target, ok, text, files), title=f"{label} · InstaGhost"))
+        return self._send(200, _page(_result_content(action, target, ok, text, files, csrf=TOKEN), title=f"{label} · InstaGhost"))
 
 
 def main():

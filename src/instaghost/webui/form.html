@@ -1,35 +1,112 @@
-<section class="hero">
-  <span class="eyebrow">Instagram intelligence</span>
-  <h1>Fetch a profile.<br><span class="grad">Keep the files.</span></h1>
-  <p>One job at a time, using the session saved on this machine.</p>
+<section class="page-head">
+  <div class="page-head-copy">
+    <span class="eyebrow">Workspace / Overview</span>
+    <h1>See the profile.<br>Keep the evidence.</h1>
+    <p class="lede">Run a focused extraction with the session already stored on this device. No password ever crosses the gateway.</p>
+  </div>
+  <div class="head-badge">
+    <span class="pulse"></span>
+    <div><strong>Local gateway</strong><span>One job at a time</span></div>
+  </div>
 </section>
-<div class="layout">
-  <form class="panel" method="post" action="/run" id="job-form">
-    <input type="hidden" name="csrf" value="{{csrf}}">
-    <fieldset class="actions"><legend>What to fetch</legend><div class="tiles">{{tiles}}</div></fieldset>
-    <label class="field" id="username-field"><span>Instagram username</span>
-      <input name="username" placeholder="username" autocapitalize="off" autocorrect="off"
-             spellcheck="false" autocomplete="off">
-    </label>
-    <label class="field" id="count-field" hidden><span>Count <em>posts or reels, 1–30</em></span>
-      <input name="count" type="number" min="1" max="30" value="5">
-    </label>
-    <label class="field" id="url-field" hidden><span>Instagram URL</span>
-      <input name="url" placeholder="https://instagram.com/p/..." spellcheck="false" autocomplete="off">
-    </label>
-    <button class="primary" type="submit">Run job</button>
-    <p class="fine">Only fetch accounts you are allowed to access.</p>
-  </form>
-  <aside class="panel side">
-    <h2>How it works</h2>
-    <ol class="steps">
-      <li>Pick what to fetch and enter a username.</li>
-      <li>The job runs with your saved login session.</li>
-      <li>Photos and videos appear here for download.</li>
-    </ol>
-    <div class="tip"><strong>Tip</strong> Downloaded files stay in the job folder
-    on this machine. This page is just the gallery.</div>
+
+<div class="dashboard">
+  <div class="dashboard-main">
+    <section class="card extract-card" id="extract">
+      <div class="card-head">
+        <div><span class="eyebrow">Extract</span><h2>Choose a target</h2></div>
+        <span class="tag">Private by default</span>
+      </div>
+      <form method="post" action="/run" id="job-form" class="job-form">
+        <input type="hidden" name="csrf" value="{{csrf}}">
+        <fieldset class="actions">
+          <legend class="sr-only">What to fetch</legend>
+          <div class="tiles">{{tiles}}</div>
+        </fieldset>
+        <div class="field-row">
+          <label class="field" id="username-field">
+            <span>Instagram username</span>
+            <input name="username" placeholder="username" autocapitalize="off" autocorrect="off"
+                   spellcheck="false" autocomplete="off" inputmode="text">
+          </label>
+          <label class="field" id="count-field" hidden>
+            <span>Count <em>posts or reels, 1–30</em></span>
+            <input name="count" type="number" min="1" max="30" value="5" inputmode="numeric">
+          </label>
+        </div>
+        <label class="field" id="url-field" hidden>
+          <span>Instagram URL</span>
+          <input name="url" placeholder="https://instagram.com/p/..." spellcheck="false"
+                 autocomplete="off" inputmode="url">
+        </label>
+        <div class="form-foot">
+          <button class="primary" type="submit">
+            <span>Run extraction</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </button>
+          <p class="fine">Only fetch accounts you are allowed to access.</p>
+        </div>
+      </form>
+    </section>
+
+    <section class="card" id="capabilities">
+      <div class="card-head">
+        <div><span class="eyebrow">Coverage</span><h2>What this gateway can pull</h2></div>
+        <span class="tag">7 modes</span>
+      </div>
+      <div class="coverage">
+        <div class="radar" aria-hidden="true">
+          <svg viewBox="0 0 220 220" role="img">
+            <g class="radar-grid">
+              <circle cx="110" cy="110" r="92"/>
+              <circle cx="110" cy="110" r="66"/>
+              <circle cx="110" cy="110" r="40"/>
+              <path d="M110 18v184M18 110h184M45 45l130 130M175 45 45 175"/>
+            </g>
+            <polygon class="radar-shape" points="110,42 162,82 176,138 128,178 70,168 38,118 62,64"/>
+            <g class="radar-dots">
+              <circle cx="110" cy="42" r="3"/><circle cx="162" cy="82" r="3"/>
+              <circle cx="176" cy="138" r="3"/><circle cx="128" cy="178" r="3"/>
+              <circle cx="70" cy="168" r="3"/><circle cx="38" cy="118" r="3"/>
+              <circle cx="62" cy="64" r="3"/>
+            </g>
+          </svg>
+          <span class="radar-label n">Profile</span>
+          <span class="radar-label e">Reels</span>
+          <span class="radar-label s">Stories</span>
+          <span class="radar-label w">URLs</span>
+        </div>
+        <div class="coverage-copy">
+          <p>Everything runs against the account you already authenticated on the host. Public URLs can be fetched without a session; private targets need one.</p>
+          <ul class="legend">
+            <li><span class="swatch"></span><div><strong>Profile + avatar</strong><span>Bio, counts, flags, full-size picture</span></div></li>
+            <li><span class="swatch"></span><div><strong>Posts + reels</strong><span>Up to 30 items per run, albums included</span></div></li>
+            <li><span class="swatch"></span><div><strong>Stories + highlights</strong><span>Active stories, story links, and highlights</span></div></li>
+            <li><span class="swatch"></span><div><strong>Share links</strong><span>Resolves <code>/share/…</code> and <code>/s/…</code> links</span></div></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <aside class="dashboard-side">
+    <section class="card side-card" id="how">
+      <div class="card-head compact">
+        <div><span class="eyebrow">Workflow</span><h2>Three steps</h2></div>
+      </div>
+      <ol class="steps">
+        <li><span class="step-dot"></span><div><strong>Select a mode</strong><span>Profile, media, stories, or a URL.</span></div></li>
+        <li><span class="step-dot"></span><div><strong>Run the job</strong><span>Your saved session is reused on the host.</span></div></li>
+        <li><span class="step-dot"></span><div><strong>Download locally</strong><span>Files appear in the job gallery.</span></div></li>
+      </ol>
+      <div class="tip"><strong>Session note</strong> Run <code>instaghost --login</code> on the host before private requests.</div>
+    </section>
+    {{cache}}
   </aside>
 </div>
-<div id="busy" class="busy" role="status" aria-live="polite"><div class="spinner"></div><strong>Working…</strong>
-<span>This can take a minute. Keep this page open.</span></div>
+
+<div id="busy" class="busy" role="status" aria-live="polite">
+  <div class="spinner"></div>
+  <strong>Working…</strong>
+  <span>This can take a minute. Keep this page open.</span>
+</div>

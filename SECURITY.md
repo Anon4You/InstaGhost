@@ -61,12 +61,12 @@ Notes and expectations:
   screenshots, and issue reports. It binds to `127.0.0.1` by default;
   `--host` exposes it to the network, so use that only on a network you
   trust. Set `INSTAGHOST_WEB_TOKEN` only on a trusted machine.
-- `instaghost-bot` requires a bot token and numeric owner IDs. Missing values
+- `instaghost-bot` requires a bot token and a numeric admin ID. Missing values
   are prompted for and saved to `~/.config/instaghost/telegram.json` with mode
   `0600`; environment variables override the saved values. The token is checked
   with Telegram at startup, and commands are accepted only in private chats
-  with an allowed owner. Anyone with the bot token controls the bot, so keep it
-  out of shell arguments and logs.
+  with the admin or users the admin allowed. Anyone with the bot token controls
+  the bot, so keep it out of shell arguments and logs.
 - Both gateways reuse the host session file and never accept Instagram
   credentials over the network; log in with the CLI first. They share a lock
   so only one job runs at a time, and old job folders are pruned after 7 days.

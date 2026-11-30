@@ -6,7 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from instaghost import cli, config  # noqa: E402
+from instaghost import cli, config, gateway  # noqa: E402
 from instaghost.auth import LoginManager  # noqa: E402
 
 
@@ -17,6 +17,10 @@ class CliTests(unittest.TestCase):
         self.patch = mock.patch.object(config, "CONFIG_DIR", Path(self.tmp.name))
         self.patch.start()
         self.addCleanup(self.patch.stop)
+        self.jobs = Path(self.tmp.name) / "jobs"
+        self.job_patch = mock.patch.object(gateway, "JOB_ROOT", self.jobs)
+        self.job_patch.start()
+        self.addCleanup(self.job_patch.stop)
 
     def run_cli(self, *args):
         with mock.patch.object(sys, "argv", ["instaghost", *args]):
@@ -37,6 +41,19 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.run_cli("--logout"), 0)
         self.assertFalse(session.exists())
         self.assertFalse(LoginManager.get_login_data_path().exists())
+
+    def test_clear_cache_removes_reports_and_jobs(self):
+        first = config.profile_cache_path("user")
+        second = config.profile_cache_path("other")
+        first.write_text("{}")
+        second.write_text("{}")
+        job = self.jobs / "job-test"
+        job.mkdir(parents=True)
+        (job / "photo.jpg").write_text("x")
+        self.assertEqual(self.run_cli("--clear-cache"), 0)
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertFalse(job.exists())
 
     def test_interactive_login_prompts_for_credentials(self):
         with mock.patch.object(sys, "argv", ["instaghost", "--login"]):
